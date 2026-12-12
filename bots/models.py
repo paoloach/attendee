@@ -2554,7 +2554,7 @@ class Recording(models.Model):
         if not self.file.name:
             return None
 
-        if settings.STORAGE_PROTOCOL == "azure":
+        if settings.STORAGE_PROTOCOL in ("azure", "local"):
             return self.file.url
 
         # Generate a temporary signed URL that expires in 30 minutes (1800 seconds)
@@ -2889,6 +2889,9 @@ class AudioChunk(models.Model):
         return self.audio_blob
 
     def download_audio_blob_from_remote_storage(self, max_retries=3):
+        if settings.STORAGE_PROTOCOL == "local":
+            with self.audio_blob_remote_file.open("rb") as f:
+                return memoryview(f.read())
         return download_blob_from_remote_storage(remote_storage_url(self.audio_blob_remote_file), max_retries)
 
     def clear_audio_data(self):
@@ -3371,7 +3374,7 @@ class BotDebugScreenshot(models.Model):
         if not self.file.name:
             return None
 
-        if settings.STORAGE_PROTOCOL == "azure":
+        if settings.STORAGE_PROTOCOL in ("azure", "local"):
             return self.file.url
 
         # Generate a temporary signed URL that expires in 30 minutes (1800 seconds)

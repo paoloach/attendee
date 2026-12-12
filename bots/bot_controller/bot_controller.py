@@ -81,6 +81,7 @@ from .per_participant_streaming_audio_input_manager import PerParticipantStreami
 from .pipeline_configuration import PipelineConfiguration
 from .realtime_audio_output_manager import RealtimeAudioOutputManager
 from .rtmp_client import RTMPClient
+from .local_file_uploader import LocalFileUploader
 from .s3_file_uploader import S3FileUploader
 from .screen_and_audio_recorder import ScreenAndAudioRecorder
 from .video_output_manager import VideoOutputManager
@@ -751,6 +752,12 @@ class BotController:
             logger.exception(f"Error uploading recording to external media storage bucket {self.bot_in_db.external_media_storage_bucket_name()}: {e}")
 
     def get_file_uploader(self):
+        if settings.STORAGE_PROTOCOL == "local":
+            return LocalFileUploader(
+                directory=settings.RECORDING_STORAGE_BACKEND.get("OPTIONS").get("location"),
+                filename=self.get_recording_filename(),
+            )
+
         if settings.STORAGE_PROTOCOL == "azure":
             return AzureFileUploader(
                 container=settings.AZURE_RECORDING_STORAGE_CONTAINER_NAME,

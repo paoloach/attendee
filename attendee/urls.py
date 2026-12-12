@@ -70,6 +70,19 @@ urlpatterns += [
     path("api/v1/", include("bots.bots_api_urls")),
 ]
 
+if settings.STORAGE_PROTOCOL == "local" and settings.LOCAL_STORAGE_URL_PREFIX.startswith("/"):
+    # Serve locally stored files (recordings, debug screenshots, ...). Only meant for local / single-host setups.
+    from django.urls import re_path
+    from django.views.static import serve
+
+    urlpatterns += [
+        re_path(
+            r"^" + settings.LOCAL_STORAGE_URL_PREFIX.lstrip("/") + r"(?P<path>.*)$",
+            serve,
+            {"document_root": settings.LOCAL_STORAGE_ROOT},
+        ),
+    ]
+
 if settings.DEBUG:
     # API docs routes - only available in development
     urlpatterns += [

@@ -328,6 +328,29 @@ if STORAGE_PROTOCOL == "azure":
 
     BOT_DEBUG_SCREENSHOT_STORAGE_BACKEND = copy.deepcopy(DEFAULT_STORAGE_BACKEND)
     BOT_DEBUG_SCREENSHOT_STORAGE_BACKEND["OPTIONS"]["azure_container"] = AZURE_BOT_DEBUG_SCREENSHOT_STORAGE_CONTAINER_NAME
+elif STORAGE_PROTOCOL == "local":
+    # Store files on the local filesystem (intended for local development / single-host setups).
+    # Files are written under LOCAL_STORAGE_ROOT/<kind>/ and served by Django at LOCAL_STORAGE_URL_PREFIX.
+    LOCAL_STORAGE_ROOT = os.path.abspath(os.getenv("LOCAL_STORAGE_ROOT", os.path.join(BASE_DIR, "media")))
+    # Prefix for the URLs of stored files. Defaults to a relative path served by this Django instance;
+    # set it to an absolute URL (e.g. http://localhost:8000/media/) if API clients need absolute links.
+    LOCAL_STORAGE_URL_PREFIX = os.getenv("LOCAL_STORAGE_URL_PREFIX", "/media/")
+    if not LOCAL_STORAGE_URL_PREFIX.endswith("/"):
+        LOCAL_STORAGE_URL_PREFIX += "/"
+
+    def _local_storage_backend(subdir):
+        return {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+            "OPTIONS": {
+                "location": os.path.join(LOCAL_STORAGE_ROOT, subdir),
+                "base_url": f"{LOCAL_STORAGE_URL_PREFIX}{subdir}/",
+            },
+        }
+
+    DEFAULT_STORAGE_BACKEND = _local_storage_backend("default")
+    RECORDING_STORAGE_BACKEND = _local_storage_backend("recordings")
+    AUDIO_CHUNK_STORAGE_BACKEND = _local_storage_backend("audio_chunks")
+    BOT_DEBUG_SCREENSHOT_STORAGE_BACKEND = _local_storage_backend("bot_debug_screenshots")
 else:
     DEFAULT_STORAGE_BACKEND = {
         "BACKEND": "storages.backends.s3.S3Storage",

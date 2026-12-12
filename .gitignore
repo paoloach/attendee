@@ -101,3 +101,6 @@ custom/
 docker-compose.yaml
 .idea/
 bots/webex_bot_adapter/dev/out/
+
+# Local storage (STORAGE_PROTOCOL=local)
+/media/
