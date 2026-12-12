@@ -61,6 +61,8 @@ def get_transcription(utterance):
             transcription, failure_data = get_transcription_via_sarvam(utterance)
         elif utterance.transcription_provider == TranscriptionProviders.ELEVENLABS:
             transcription, failure_data = get_transcription_via_elevenlabs(utterance)
+        elif utterance.transcription_provider == TranscriptionProviders.OPENROUTER:
+            transcription, failure_data = get_transcription_via_openrouter(utterance)
         elif utterance.transcription_provider == TranscriptionProviders.CUSTOM_ASYNC:
             transcription, failure_data = get_transcription_via_custom_async(utterance)
         elif utterance.transcription_provider == TranscriptionProviders.CUSTOM_ASYNC_V2:
@@ -326,6 +328,74 @@ def get_transcription_via_openai(utterance):
     else:
         transcription = {"transcript": result.get("text", "")}
 
+    return transcription, None
+
+
+def get_transcription_via_openrouter(utterance):
+    """Transcribe an utterance with OpenRouter's speech-to-text API (OpenAI-style multipart upload)."""
+    recording = utterance.recording
+    transcription_settings = utterance.transcription_settings
+    openrouter_credentials_record = recording.bot.project.credentials.filter(credential_type=Credentials.CredentialTypes.OPENROUTER).first()
+    if not openrouter_credentials_record:
+        return None, {"reason": TranscriptionFailureReasons.CREDENTIALS_NOT_FOUND}
+
+    openrouter_credentials = openrouter_credentials_record.get_credentials()
+    if not openrouter_credentials or not openrouter_credentials.get("api_key"):
+        return None, {"reason": TranscriptionFailureReasons.CREDENTIALS_NOT_FOUND}
+
+    # Clips this short almost never contain speech, and providers tend to reject them as corrupted audio
+    if utterance.duration_ms < 80:
+        logger.info(f"OpenRouter transcription skipped for utterance {utterance.id} because it's less than 80ms in duration")
+        return {"transcript": ""}, None
+
+    payload_mp3 = pcm_to_mp3(utterance.get_audio_blob().tobytes(), sample_rate=utterance.get_sample_rate())
+
+    base_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+    url = f"{base_url}/audio/transcriptions"
+    headers = {"Authorization": f"Bearer {openrouter_credentials['api_key']}"}
+
+    files = [
+        ("file", ("audio.mp3", payload_mp3, "audio/mpeg")),
+        ("model", (None, transcription_settings.openrouter_model())),
+    ]
+    if transcription_settings.openrouter_language():
+        files.append(("language", (None, transcription_settings.openrouter_language())))
+    if transcription_settings.openrouter_prompt():
+        files.append(("prompt", (None, transcription_settings.openrouter_prompt())))
+    for keyterm in transcription_settings.openrouter_keyterms() or []:
+        files.append(("keyterms[]", (None, keyterm)))
+
+    try:
+        # OpenRouter's upstream providers time out after 60 seconds, so give the request a bit more than that
+        response = requests.post(url, headers=headers, files=files, timeout=120)
+    except requests.exceptions.Timeout as e:
+        logger.error(f"OpenRouter transcription timed out for utterance {utterance.id}: {str(e)}")
+        return None, {"reason": TranscriptionFailureReasons.TIMED_OUT, "error": str(e)}
+    except requests.exceptions.RequestException as e:
+        logger.error(f"OpenRouter transcription request failed for utterance {utterance.id}: {str(e)}")
+        return None, {"reason": TranscriptionFailureReasons.TRANSCRIPTION_REQUEST_FAILED, "error": str(e)}
+
+    if response.status_code == 401:
+        return None, {"reason": TranscriptionFailureReasons.CREDENTIALS_INVALID}
+
+    if response.status_code == 429:
+        return None, {"reason": TranscriptionFailureReasons.RATE_LIMIT_EXCEEDED, "status_code": response.status_code}
+
+    if response.status_code != 200:
+        logger.error(f"OpenRouter transcription failed for utterance {utterance.id} with status code {response.status_code}: {response.text}")
+        return None, {"reason": TranscriptionFailureReasons.TRANSCRIPTION_REQUEST_FAILED, "status_code": response.status_code, "response_text": response.text}
+
+    try:
+        result = response.json()
+    except ValueError as e:
+        logger.error(f"OpenRouter transcription response parsing failed for utterance {utterance.id}: {str(e)}")
+        return None, {"reason": TranscriptionFailureReasons.TRANSCRIPTION_REQUEST_FAILED, "error": f"Invalid JSON response: {str(e)}"}
+
+    logger.info(f"OpenRouter transcription completed successfully for utterance {utterance.id}.")
+
+    transcription = {"transcript": result.get("text", "")}
+    if result.get("language"):
+        transcription["language"] = result["language"]
     return transcription, None
 
 

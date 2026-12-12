@@ -44,6 +44,7 @@ from .models import (
     CalendarStates,
     ChatMessage,
     Credentials,
+    TranscriptionSettings,
     CreditTransaction,
     InstanceHealthAlertsState,
     Participant,
@@ -214,6 +215,8 @@ def get_partial_for_credential_type(credential_type, request, context):
         return render(request, "projects/partials/sarvam_credentials.html", context)
     elif credential_type == Credentials.CredentialTypes.ELEVENLABS:
         return render(request, "projects/partials/elevenlabs_credentials.html", context)
+    elif credential_type == Credentials.CredentialTypes.OPENROUTER:
+        return render(request, "projects/partials/openrouter_credentials.html", context)
     elif credential_type == Credentials.CredentialTypes.KYUTAI:
         return render(request, "projects/partials/kyutai_credentials.html", context)
     elif credential_type == Credentials.CredentialTypes.EXTERNAL_MEDIA_STORAGE:
@@ -503,6 +506,11 @@ class CreateCredentialsView(LoginRequiredMixin, ProjectUrlContextMixin, View):
 
                 if not all(credentials_data.values()):
                     return HttpResponse("Missing required credentials data", status=400)
+            elif credential_type == Credentials.CredentialTypes.OPENROUTER:
+                credentials_data = {"api_key": request.POST.get("api_key")}
+
+                if not all(credentials_data.values()):
+                    return HttpResponse("Missing required credentials data", status=400)
             elif credential_type == Credentials.CredentialTypes.KYUTAI:
                 credentials_data = {
                     "server_url": request.POST.get("server_url"),
@@ -613,6 +621,8 @@ class ProjectCredentialsView(LoginRequiredMixin, ProjectUrlContextMixin, View):
 
         elevenlabs_credentials = Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.ELEVENLABS).first()
 
+        openrouter_credentials = Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.OPENROUTER).first()
+
         kyutai_credentials = Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.KYUTAI).first()
 
         external_media_storage_credentials = Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.EXTERNAL_MEDIA_STORAGE).first()
@@ -643,6 +653,8 @@ class ProjectCredentialsView(LoginRequiredMixin, ProjectUrlContextMixin, View):
                 "sarvam_credential_type": Credentials.CredentialTypes.SARVAM,
                 "elevenlabs_credentials": elevenlabs_credentials.get_credentials() if elevenlabs_credentials else None,
                 "elevenlabs_credential_type": Credentials.CredentialTypes.ELEVENLABS,
+                "openrouter_credentials": openrouter_credentials.get_credentials() if openrouter_credentials else None,
+                "openrouter_credential_type": Credentials.CredentialTypes.OPENROUTER,
                 "kyutai_credentials": kyutai_credentials.get_credentials() if kyutai_credentials else None,
                 "kyutai_credential_type": Credentials.CredentialTypes.KYUTAI,
                 "external_media_storage_credentials": external_media_storage_credentials.get_credentials() if external_media_storage_credentials else None,
@@ -828,6 +840,12 @@ class ProjectBotsView(LoginRequiredMixin, ProjectUrlContextMixin, ListView):
 
         # Add flag to detect if create modal should be automatically opened
         context["open_create_modal"] = self.request.GET.get("open_create_modal") == "true"
+
+        # Transcription options for the create bot modal
+        context["has_openrouter_credentials"] = Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.OPENROUTER).exists()
+        context["openrouter_default_model"] = TranscriptionSettings({}).openrouter_model()
+        context["openrouter_suggested_models"] = OPENROUTER_SUGGESTED_TRANSCRIPTION_MODELS
+        context["openrouter_languages"] = OPENROUTER_TRANSCRIPTION_LANGUAGES
 
         # Check if any bots in the current page have a join_at value
         context["has_scheduled_bots"] = any(bot.join_at is not None for bot in context["bots"])
@@ -1580,6 +1598,63 @@ class CreateCheckoutSessionView(LoginRequiredMixin, ProjectUrlContextMixin, View
         return redirect(checkout_session.url)
 
 
+# Suggestions shown in the create bot modal. Any OpenRouter speech-to-text model id can be typed in.
+OPENROUTER_SUGGESTED_TRANSCRIPTION_MODELS = [
+    "microsoft/mai-transcribe-2.5",
+    "openai/gpt-4o-transcribe",
+    "openai/gpt-4o-mini-transcribe",
+    "openai/whisper-large-v3",
+    "openai/whisper-large-v3-turbo",
+    "google/chirp-3",
+]
+
+# ISO-639-1 codes offered in the create bot modal. An empty value means automatic language detection.
+OPENROUTER_TRANSCRIPTION_LANGUAGES = [
+    ("it", "Italian"),
+    ("en", "English"),
+    ("fr", "French"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("pl", "Polish"),
+    ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("uk", "Ukrainian"),
+    ("el", "Greek"),
+    ("tr", "Turkish"),
+    ("ar", "Arabic"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("no", "Norwegian"),
+    ("fi", "Finnish"),
+    ("cs", "Czech"),
+    ("hu", "Hungarian"),
+]
+
+
+def transcription_settings_from_create_bot_form(post_data):
+    """Builds the transcription_settings for a bot created from the dashboard. Returns None to use the default."""
+    provider = (post_data.get("transcription_provider") or "").strip()
+    if provider == "openrouter":
+        openrouter_settings = {}
+        model = (post_data.get("openrouter_model") or "").strip()
+        if model:
+            openrouter_settings["model"] = model
+        language = (post_data.get("openrouter_language") or "").strip()
+        if language:
+            openrouter_settings["language"] = language
+        return {"openrouter": openrouter_settings}
+    if provider == "none":
+        return {"enabled": False}
+    return None
+
+
 class CreateBotView(LoginRequiredMixin, ProjectUrlContextMixin, View):
     def post(self, request, object_id):
         try:
@@ -1589,6 +1664,12 @@ class CreateBotView(LoginRequiredMixin, ProjectUrlContextMixin, View):
                 "meeting_url": request.POST.get("meeting_url"),
                 "bot_name": request.POST.get("bot_name") or "Meeting Bot",
             }
+
+            transcription_settings = transcription_settings_from_create_bot_form(request.POST)
+            if transcription_settings:
+                if "openrouter" in transcription_settings and not Credentials.objects.filter(project=project, credential_type=Credentials.CredentialTypes.OPENROUTER).exists():
+                    return HttpResponse("OpenRouter credentials are missing. Add your OpenRouter API key in Settings → Credentials before creating a bot that uses OpenRouter transcription.", status=400)
+                data["transcription_settings"] = transcription_settings
 
             bot, error = create_bot(data=data, source=BotCreationSource.DASHBOARD, project=project)
             if error:

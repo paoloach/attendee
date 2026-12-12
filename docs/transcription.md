@@ -23,6 +23,7 @@ Third-party-based transcription is generally of higher quality than closed capti
 - Assembly AI
 - Sarvam
 - ElevenLabs
+- OpenRouter (e.g. `microsoft/mai-transcribe-2.5`)
 - Kyutai Labs
 - Custom Async (Bring Your Own Platform)
 
@@ -141,6 +142,21 @@ To use a custom OpenAI-compatible endpoint (such as a proxy server or alternativ
 - `OPENAI_MODEL_NAME`: The model name to use for transcription (default: `gpt-4o-transcribe`)
 
 Example: `OPENAI_BASE_URL=https://your-proxy.com/v1` and `OPENAI_MODEL_NAME=whisper-large-v3`
+
+### OpenRouter
+
+Gives access to the speech-to-text models available on [OpenRouter](https://openrouter.ai/models?output_modalities=transcription) with a single API key. The default model is `microsoft/mai-transcribe-2.5`. Add your OpenRouter API key in the Credentials section of the dashboard, then enable it in the API call:
+
+```json
+"transcription_settings": {
+  "openrouter": {
+    "model": "microsoft/mai-transcribe-2.5",
+    "language": "it"
+  }
+}
+```
+
+All fields are optional: `model` (default `microsoft/mai-transcribe-2.5`), `language` (ISO-639-1 code, auto-detected if omitted), `prompt` and `keyterms` (only honored by some providers). Self-hosters can change the default model with `OPENROUTER_TRANSCRIPTION_MODEL` and the API endpoint with `OPENROUTER_BASE_URL` (default: `https://openrouter.ai/api/v1`). Lacks word-level timestamps.
 
 ### Custom Async (Bring Your Own Platform)
 

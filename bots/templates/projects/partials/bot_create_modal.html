@@ -21,7 +21,48 @@
                         <input type="text" class="form-control" id="id_bot_name" name="bot_name" value="Meeting Bot">
                         <div class="form-text">A friendly name for this bot</div>
                     </div>
-                    
+
+                    <div class="mb-3">
+                        <label for="id_transcription_provider" class="form-label">Transcription</label>
+                        <select class="form-select" id="id_transcription_provider" name="transcription_provider">
+                            <option value="" {% if not has_openrouter_credentials %}selected{% endif %}>Default (meeting closed captions; Deepgram for Zoom)</option>
+                            <option value="openrouter" {% if has_openrouter_credentials %}selected{% endif %}>OpenRouter</option>
+                            <option value="none">No transcription</option>
+                        </select>
+                    </div>
+
+                    <div id="openrouterTranscriptionOptions" class="row g-3 mb-3">
+                        <div class="col-md-7">
+                            <label for="id_openrouter_model" class="form-label">Model</label>
+                            <input type="text" class="form-control" id="id_openrouter_model" name="openrouter_model"
+                                   list="openrouterModelSuggestions" value="{{ openrouter_default_model }}" placeholder="{{ openrouter_default_model }}">
+                            <datalist id="openrouterModelSuggestions">
+                                {% for model in openrouter_suggested_models %}
+                                    <option value="{{ model }}"></option>
+                                {% endfor %}
+                            </datalist>
+                            <div class="form-text">Any OpenRouter speech-to-text model id.</div>
+                        </div>
+                        <div class="col-md-5">
+                            <label for="id_openrouter_language" class="form-label">Language</label>
+                            <select class="form-select" id="id_openrouter_language" name="openrouter_language">
+                                <option value="">Auto-detect</option>
+                                {% for code, name in openrouter_languages %}
+                                    <option value="{{ code }}">{{ name }} ({{ code }})</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text">Setting it improves accuracy.</div>
+                        </div>
+                        {% if not has_openrouter_credentials %}
+                            <div class="col-12">
+                                <div class="alert alert-warning py-2 mb-0">
+                                    No OpenRouter API key in this project yet.
+                                    <a href="{% url 'projects:project-credentials' project.object_id %}">Add it in Credentials</a> first.
+                                </div>
+                            </div>
+                        {% endif %}
+                    </div>
+
                     <div id="formErrors" class="alert alert-danger d-none"></div>
                 </form>
                 
@@ -60,6 +101,11 @@
     document.getElementById('createBotBtn').addEventListener('click', function() {
         const form = document.getElementById('createBotForm');
         const formData = new FormData(form);
+        // Only send the OpenRouter options when OpenRouter is the chosen provider
+        if (formData.get('transcription_provider') !== 'openrouter') {
+            formData.delete('openrouter_model');
+            formData.delete('openrouter_language');
+        }
         const errorsContainer = document.getElementById('formErrors');
         const createButton = document.getElementById('createBotBtn');
         
@@ -130,8 +176,30 @@
         const meetingUrlField = document.getElementById('id_meeting_url');
         const botNameField = document.getElementById('id_bot_name');
         const codeBlock = document.getElementById('apiCodeExample');
+        const providerField = document.getElementById('id_transcription_provider');
+        const modelField = document.getElementById('id_openrouter_model');
+        const languageField = document.getElementById('id_openrouter_language');
+        const openrouterOptions = document.getElementById('openrouterTranscriptionOptions');
         
         if (meetingUrlField && botNameField && codeBlock) {
+            function transcriptionSettingsJson() {
+                const provider = providerField ? providerField.value : '';
+                if (provider === 'none') {
+                    return '{"enabled": false}';
+                }
+                if (provider !== 'openrouter') {
+                    return null;
+                }
+                const openrouterSettings = {};
+                if (modelField && modelField.value.trim()) {
+                    openrouterSettings.model = modelField.value.trim();
+                }
+                if (languageField && languageField.value) {
+                    openrouterSettings.language = languageField.value;
+                }
+                return JSON.stringify({openrouter: openrouterSettings});
+            }
+
             // Function to update the curl command
             function updateCurlCommand() {
                 const meetingUrl = meetingUrlField.value || 'https://zoom.us/j/123?pwd=456';
@@ -146,9 +214,15 @@
                     `  --header 'Content-Type: application/json' \\`,
                     `  --data '{`,
                     `    "meeting_url": "${meetingUrl}",`,
-                    `    "bot_name": "${botName}"`,
-                    `  }'`
                 ];
+                const transcriptionSettings = transcriptionSettingsJson();
+                if (transcriptionSettings) {
+                    lines.push(`    "bot_name": "${botName}",`);
+                    lines.push(`    "transcription_settings": ${transcriptionSettings}`);
+                } else {
+                    lines.push(`    "bot_name": "${botName}"`);
+                }
+                lines.push(`  }'`);
                 
                 const curlCommand = lines.join('\n');
                 
@@ -159,6 +233,26 @@
             // Add event listeners to form fields
             meetingUrlField.addEventListener('input', updateCurlCommand);
             botNameField.addEventListener('input', updateCurlCommand);
+
+            // Show the OpenRouter options only when OpenRouter is selected
+            function updateTranscriptionOptionsVisibility() {
+                if (openrouterOptions && providerField) {
+                    openrouterOptions.classList.toggle('d-none', providerField.value !== 'openrouter');
+                }
+            }
+            if (providerField) {
+                providerField.addEventListener('change', function() {
+                    updateTranscriptionOptionsVisibility();
+                    updateCurlCommand();
+                });
+            }
+            if (modelField) {
+                modelField.addEventListener('input', updateCurlCommand);
+            }
+            if (languageField) {
+                languageField.addEventListener('change', updateCurlCommand);
+            }
+            updateTranscriptionOptionsVisibility();
             
             // Set initial value with proper formatting
             updateCurlCommand();

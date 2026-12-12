@@ -844,6 +844,19 @@ class TranscriptionSettings:
     def sarvam_language_code(self):
         return self._settings.get("sarvam", {}).get("language_code", None)
 
+    def openrouter_model(self):
+        default_model = os.getenv("OPENROUTER_TRANSCRIPTION_MODEL", "microsoft/mai-transcribe-2.5")
+        return self._settings.get("openrouter", {}).get("model", default_model)
+
+    def openrouter_language(self):
+        return self._settings.get("openrouter", {}).get("language", None)
+
+    def openrouter_prompt(self):
+        return self._settings.get("openrouter", {}).get("prompt", None)
+
+    def openrouter_keyterms(self):
+        return self._settings.get("openrouter", {}).get("keyterms", None)
+
     def sarvam_model(self):
         return self._settings.get("sarvam", {}).get("model", None)
 
@@ -2504,6 +2517,7 @@ class TranscriptionProviders(models.IntegerChoices):
     CUSTOM_ASYNC = 9, "Custom Async"
     CUSTOM_ASYNC_V2 = 10, "Custom Async v2"
     NO_TRANSCRIPTION = 11, "No Transcription"
+    OPENROUTER = 12, "OpenRouter"
 
 
 class RecordingStorage(Storage):
@@ -3014,6 +3028,7 @@ class Credentials(models.Model):
         KYUTAI = 11, "Kyutai"
         TEAMS_BOT_IDENTIFICATION_CREDENTIALS = 12, "Teams Bot Identification Credentials"
         LIVEKIT = 13, "LiveKit"
+        OPENROUTER = 14, "OpenRouter"
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="credentials")
     credential_type = models.IntegerField(choices=CredentialTypes.choices, null=False)

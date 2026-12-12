@@ -469,6 +469,31 @@ TRANSCRIPTION_SETTINGS_SCHEMA = {
             "required": [],
             "additionalProperties": False,
         },
+        "openrouter": {
+            "type": "object",
+            "properties": {
+                "model": {
+                    "type": "string",
+                    "description": "The OpenRouter speech-to-text model to use for transcription. Defaults to 'microsoft/mai-transcribe-2.5'. See https://openrouter.ai/models?output_modalities=transcription for available models.",
+                },
+                "language": {
+                    "type": "string",
+                    "description": "The ISO-639-1 language code of the audio (e.g. 'en', 'it'). If omitted, the language is detected automatically.",
+                },
+                "prompt": {
+                    "type": "string",
+                    "description": "Optional text to guide the transcription (e.g. context or vocabulary). Only honored by some providers on OpenRouter; ignored otherwise.",
+                },
+                "keyterms": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 100},
+                    "maxItems": 1000,
+                    "description": "Optional list of terms to boost in the transcription. Only honored by some providers on OpenRouter; ignored otherwise.",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
         "sarvam": {
             "type": "object",
             "properties": {

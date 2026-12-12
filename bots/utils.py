@@ -601,6 +601,8 @@ def transcription_provider_from_bot_creation_data(data):
         return TranscriptionProviders.SARVAM
     elif "elevenlabs" in settings:
         return TranscriptionProviders.ELEVENLABS
+    elif "openrouter" in settings:
+        return TranscriptionProviders.OPENROUTER
     elif "kyutai" in settings:
         return TranscriptionProviders.KYUTAI
     elif "custom_async" in settings:

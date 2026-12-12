@@ -17,7 +17,7 @@ from bots.models import (
     Utterance,
 )
 from bots.serializers import CreateAsyncTranscriptionSerializer
-from bots.tasks.process_utterance_task import get_transcription_via_assemblyai, get_transcription_via_custom_async, get_transcription_via_custom_async_v2, get_transcription_via_deepgram, get_transcription_via_elevenlabs, get_transcription_via_gladia, get_transcription_via_openai, get_transcription_via_sarvam, process_utterance
+from bots.tasks.process_utterance_task import get_transcription_via_assemblyai, get_transcription_via_custom_async, get_transcription_via_custom_async_v2, get_transcription_via_deepgram, get_transcription_via_elevenlabs, get_transcription_via_gladia, get_transcription_via_openai, get_transcription_via_openrouter, get_transcription_via_sarvam, process_utterance
 
 
 class ProcessUtteranceTaskTest(TransactionTestCase):
@@ -2888,3 +2888,144 @@ class CustomAsyncV2ProviderTest(TransactionTestCase):
 
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 get_transcription_via_custom_async_v2(self.utterance)
+
+
+class OpenRouterProviderTest(TransactionTestCase):
+    """Unit-tests for get_transcription_via_openrouter"""
+
+    def setUp(self):
+        self.org = Organization.objects.create(name="Org")
+        self.project = Project.objects.create(name="Proj", organization=self.org)
+        self.bot = Bot.objects.create(project=self.project, meeting_url="https://example.com/meet")
+
+        self.rec = Recording.objects.create(
+            bot=self.bot,
+            recording_type=1,
+            transcription_type=1,
+            state=RecordingStates.COMPLETE,
+            transcription_state=RecordingTranscriptionStates.IN_PROGRESS,
+            transcription_provider=12,  # TranscriptionProviders.OPENROUTER
+        )
+
+        self.participant = Participant.objects.create(bot=self.bot, uuid="p-1")
+        self.audio_chunk = AudioChunk.objects.create(recording=self.rec, participant=self.participant, audio_blob=b"pcm", timestamp_ms=0, duration_ms=100, sample_rate=16000)
+        self.utt = Utterance.objects.create(
+            recording=self.rec,
+            participant=self.participant,
+            audio_chunk=self.audio_chunk,
+            timestamp_ms=0,
+            duration_ms=100,
+        )
+        self.utt.refresh_from_db()
+        self.creds = Credentials.objects.create(project=self.project, credential_type=Credentials.CredentialTypes.OPENROUTER)
+
+    def _sent_fields(self, mock_post):
+        files = mock_post.call_args.kwargs["files"]
+        return [(name, value[1]) for name, value in files if name != "file"]
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_success_path_uses_default_model(self, mock_pcm, mock_post):
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"text": "ciao a tutti", "usage": {"seconds": 1.2, "cost": 0.0001}}
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk-or-XYZ"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(failure)
+        self.assertEqual(tx, {"transcript": "ciao a tutti"})
+        mock_pcm.assert_called_once_with(b"pcm", sample_rate=16_000)
+        self.assertEqual(mock_post.call_args.args[0], "https://openrouter.ai/api/v1/audio/transcriptions")
+        self.assertEqual(mock_post.call_args.kwargs["headers"], {"Authorization": "Bearer sk-or-XYZ"})
+        self.assertEqual(self._sent_fields(mock_post), [("model", "microsoft/mai-transcribe-2.5")])
+        file_field = dict(mock_post.call_args.kwargs["files"])["file"]
+        self.assertEqual(file_field, ("audio.mp3", b"mp3", "audio/mpeg"))
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_settings_are_sent(self, mock_pcm, mock_post):
+        self.rec.bot.settings = {"transcription_settings": {"openrouter": {"model": "openai/whisper-1", "language": "it", "prompt": "Riunione di progetto", "keyterms": ["Attendee", "OpenRouter"]}}}
+        self.rec.bot.save()
+        self.utt.refresh_from_db()
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"text": "ok"}
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(failure)
+        self.assertEqual(
+            self._sent_fields(mock_post),
+            [("model", "openai/whisper-1"), ("language", "it"), ("prompt", "Riunione di progetto"), ("keyterms[]", "Attendee"), ("keyterms[]", "OpenRouter")],
+        )
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    @mock.patch.dict("os.environ", {"OPENROUTER_BASE_URL": "https://proxy.example.com/v1", "OPENROUTER_TRANSCRIPTION_MODEL": "google/chirp-3"})
+    def test_env_overrides(self, mock_pcm, mock_post):
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {"text": "ok"}
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            get_transcription_via_openrouter(self.utt)
+
+        self.assertEqual(mock_post.call_args.args[0], "https://proxy.example.com/v1/audio/transcriptions")
+        self.assertEqual(self._sent_fields(mock_post), [("model", "google/chirp-3")])
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_invalid_credentials(self, mock_pcm, mock_post):
+        mock_post.return_value.status_code = 401
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "bad"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(tx)
+        self.assertEqual(failure, {"reason": TranscriptionFailureReasons.CREDENTIALS_INVALID})
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_rate_limited(self, mock_pcm, mock_post):
+        mock_post.return_value.status_code = 429
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(tx)
+        self.assertEqual(failure, {"reason": TranscriptionFailureReasons.RATE_LIMIT_EXCEEDED, "status_code": 429})
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_request_failure(self, mock_pcm, mock_post):
+        mock_post.return_value.status_code = 502
+        mock_post.return_value.text = "upstream error"
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(tx)
+        self.assertEqual(failure, {"reason": TranscriptionFailureReasons.TRANSCRIPTION_REQUEST_FAILED, "status_code": 502, "response_text": "upstream error"})
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    @mock.patch("bots.tasks.process_utterance_task.pcm_to_mp3", return_value=b"mp3")
+    def test_timeout(self, mock_pcm, mock_post):
+        import requests
+
+        mock_post.side_effect = requests.exceptions.Timeout("too slow")
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(tx)
+        self.assertEqual(failure["reason"], TranscriptionFailureReasons.TIMED_OUT)
+
+    def test_no_credentials(self):
+        self.creds.delete()
+        tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(tx)
+        self.assertEqual(failure, {"reason": TranscriptionFailureReasons.CREDENTIALS_NOT_FOUND})
+
+    @mock.patch("bots.tasks.process_utterance_task.requests.post")
+    def test_very_short_audio_is_skipped(self, mock_post):
+        self.utt.duration_ms = 50
+        self.utt.save()
+        with mock.patch.object(self.creds.__class__, "get_credentials", return_value={"api_key": "sk"}):
+            tx, failure = get_transcription_via_openrouter(self.utt)
+
+        self.assertIsNone(failure)
+        self.assertEqual(tx, {"transcript": ""})
+        mock_post.assert_not_called()
