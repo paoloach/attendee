@@ -1,9 +1,35 @@
+import functools
 import logging
 import os
 import subprocess
 import time
 
 logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=1)
+def ffmpeg_supports_input_thread_queue_size():
+    """
+    Older ffmpeg versions (e.g. 4.x, used in the Docker image) accept -thread_queue_size as an input option.
+    Newer ones (e.g. 9.x) only accept it as an output (muxer) option and refuse to start if it is given
+    before an input. Detect which one we have so the recording command works with both.
+    """
+    try:
+        help_text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True, timeout=10).stdout
+    except Exception as e:
+        logger.warning(f"Could not inspect ffmpeg options, assuming -thread_queue_size is an input option: {e}")
+        return True
+
+    for line in help_text.splitlines():
+        if line.strip().startswith("-thread_queue_size"):
+            return "muxer" not in line or "demuxer" in line
+    return True
+
+
+def input_thread_queue_size_args(size):
+    if ffmpeg_supports_input_thread_queue_size():
+        return ["-thread_queue_size", str(size)]
+    return []
 
 
 class ScreenAndAudioRecorder:
@@ -28,8 +54,7 @@ class ScreenAndAudioRecorder:
             ffmpeg_cmd = [
                 "ffmpeg",
                 "-y",  # Overwrite output file without asking
-                "-thread_queue_size",
-                "4096",
+                *input_thread_queue_size_args(4096),
                 "-f",
                 "alsa",  # Audio input format for Linux
                 "-i",
@@ -45,7 +70,7 @@ class ScreenAndAudioRecorder:
                 self.file_location,
             ]
         else:
-            ffmpeg_cmd = ["ffmpeg", "-y", "-thread_queue_size", "256", "-framerate", "30", "-video_size", f"{self.screen_dimensions[0]}x{self.screen_dimensions[1]}", "-f", "x11grab", "-draw_mouse", "0", "-probesize", "32", "-i", display_var, "-thread_queue_size", "4096", "-f", "alsa", "-i", "default", "-vf", f"crop={self.recording_dimensions[0]}:{self.recording_dimensions[1]}:10:10", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "30", "-c:a", "aac", "-strict", "experimental", "-b:a", "128k", self.file_location]
+            ffmpeg_cmd = ["ffmpeg", "-y", *input_thread_queue_size_args(256), "-framerate", "30", "-video_size", f"{self.screen_dimensions[0]}x{self.screen_dimensions[1]}", "-f", "x11grab", "-draw_mouse", "0", "-probesize", "32", "-i", display_var, *input_thread_queue_size_args(4096), "-f", "alsa", "-i", "default", "-vf", f"crop={self.recording_dimensions[0]}:{self.recording_dimensions[1]}:10:10", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "30", "-c:a", "aac", "-strict", "experimental", "-b:a", "128k", self.file_location]
 
         logger.info(f"Starting FFmpeg command: {' '.join(ffmpeg_cmd)}")
         self.ffmpeg_proc = subprocess.Popen(ffmpeg_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
@@ -127,6 +152,8 @@ class ScreenAndAudioRecorder:
     def stop_recording(self):
         if not self.ffmpeg_proc:
             return
+        if self.ffmpeg_proc.poll() is not None:
+            logger.warning(f"FFmpeg recording process had already exited with return code {self.ffmpeg_proc.returncode} before the recording was stopped")
         self.ffmpeg_proc.terminate()
         self.ffmpeg_proc.wait()
         self.ffmpeg_proc = None
