@@ -6,7 +6,7 @@ This document lists all supported environment variables for the Attendee applica
 
 1. [Core Application](#core-application)
 2. [Database](#database)
-3. [Storage (AWS/Azure)](#storage-awsazure)
+3. [Storage (AWS/Azure/local)](#storage-awsazurelocal)
 4. [Email](#email)
 5. [Authentication & Security](#authentication--security)
 6. [Redis & Celery](#redis--celery)
@@ -47,13 +47,13 @@ This document lists all supported environment variables for the Attendee applica
 
 ---
 
-## Storage (AWS/Azure)
+## Storage (AWS/Azure/local)
 
 ### Storage Protocol Selection
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
-| `STORAGE_PROTOCOL` | String | `s3` | Storage backend to use: `s3` (AWS S3) or `azure` (Azure Blob Storage). |
+| `STORAGE_PROTOCOL` | String | `s3` | Storage backend to use: `s3` (AWS S3), `azure` (Azure Blob Storage) or `local` (files on this machine's disk, for local development and single-host setups). |
 
 ### AWS S3 Configuration
 
@@ -80,6 +80,15 @@ This document lists all supported environment variables for the Attendee applica
 | `AZURE_BOT_DEBUG_SCREENSHOT_STORAGE_CONTAINER_NAME` | String | (Uses recording container) | Azure Blob Container name for bot debug screenshots. Falls back to `AZURE_RECORDING_STORAGE_CONTAINER_NAME` if not set. |
 | `AZURE_STORAGE_USE_PERMANENT_LINKS` | Boolean | `false` | Generate permanent links instead of expiring ones for Azure storage. |
 | `AZURE_STORAGE_LINK_EXPIRATION_SECONDS` | Integer | `1800` | Expiration time (in seconds) for Azure storage links. Ignored if `AZURE_STORAGE_USE_PERMANENT_LINKS` is `true`. |
+
+### Local Storage Configuration
+
+Only used when `STORAGE_PROTOCOL` is `local`. Files are served by Django without authentication, so don't expose such an instance to untrusted networks.
+
+| Variable | Type | Default | Description |
+|----------|------|---------|-------------|
+| `LOCAL_STORAGE_ROOT` | String | `<project dir>/media` | Directory where recordings, debug screenshots and audio chunks are stored (in the `recordings`, `bot_debug_screenshots` and `audio_chunks` subdirectories). |
+| `LOCAL_STORAGE_URL_PREFIX` | String | `/media/` | URL prefix of the stored files. When it is a path, Django serves the files there; set an absolute URL (e.g. `http://localhost:8000/media/`) if API clients need absolute links. |
 
 ### Audio Chunk Storage
 
@@ -175,6 +184,8 @@ This document lists all supported environment variables for the Attendee applica
 | `ENFORCE_DOMAIN_ALLOWLIST_IN_CHROME` | Boolean | `false` | Enforce domain allowlist in Chrome web bot. |
 | `CHROME_TIMEZONE` | String | (None) | IANA timezone (e.g. `America/New_York`) for Chrome web bots. Set it to match the region of your egress IP. When unset, Chrome inherits the container's timezone. |
 | `MASK_TRANSCRIPT_IN_LOGS` | Boolean | `false` | Mask transcript content in application logs for privacy. |
+| `OPENROUTER_TRANSCRIPTION_MODEL` | String | `microsoft/mai-transcribe-2.5` | Default model for the OpenRouter transcription provider, used when the bot's `openrouter` transcription settings don't set `model`. |
+| `OPENROUTER_BASE_URL` | String | `https://openrouter.ai/api/v1` | Base URL of the OpenRouter API used for transcription. |
 | `ENABLE_BOT_WEBSOCKET_PORT_SELECTION_BY_OS` | Boolean | `false` | Bind the web bot websocket server to a random loopback IP (`127.x.y.z`) on the platform's fixed port, and map `localhost` to that IP in Chrome, instead of binding to `localhost` and trying the next 10 ports. Enable it when many bots share a network namespace, e.g. celery workers or `docker-compose-multi-host` with host networking. Linux only. |
 
 ---

@@ -118,6 +118,75 @@ For more details, follow [this guide](https://developers.zoom.us/docs/meeting-sd
 - Paste the link into your browser to confirm your account.
 - You should now be able to log in, input your credentials and obtain an API key. API calls should be directed to http://localhost:8000 instead of https://app.attendee.dev.
 
+## Running locally without Docker (Linux)
+
+`scripts/attendee-local` runs Attendee directly on a Linux desktop instead of building the app's Docker image. Postgres and Redis still run in Docker. The Celery worker, the dashboard and a private audio server run as systemd user units (`attendee-*`), so they keep running after you close the terminal. It is meant for development and testing on one machine, and has been tested on Arch Linux with a KDE Wayland session.
+
+### Prerequisites
+
+Install these system packages. The names are Arch Linux's; other distributions have equivalents.
+
+- `docker` and `docker-compose` (your user must be able to run `docker`)
+- `google-chrome` (from the AUR)
+- `pipewire`, `pipewire-pulse`, `wireplumber` and `libpulse` (for `pactl`)
+- `xorg-server-xvfb`, `xorg-xauth` and `ffmpeg`
+- `gstreamer`, `gst-plugins-base`, `gst-plugins-good`, `gst-plugins-bad` and `gst-libav`
+- `uv`, `gcc`, `pkgconf`, `gobject-introspection`, `cairo`, `gnupg` and `curl`, used only by `setup`
+
+`setup` lists any missing command together with the package that provides it.
+
+### Setup and start
+
+```bash
+./scripts/attendee-local setup   # one time; run it again after requirements.txt changes
+./scripts/attendee-local start
+```
+
+Optionally, link the script into your `PATH` (for example `ln -s "$PWD/scripts/attendee-local" ~/.local/bin/`) to use it from anywhere.
+
+`setup` does the following:
+
+- creates a Python 3.12 environment in `~/.local/share/attendee-local` and installs `requirements.txt` plus PyGObject;
+- downloads the chromedriver that matches your Chrome;
+- sets up the ALSA "pulse" plugin that ffmpeg uses to record the meeting audio. If `alsa-plugins` is not installed, `setup` extracts the plugin from Arch's package after checking its signature;
+- creates `.env` if it doesn't exist. The new file has fresh secret keys, `STORAGE_PROTOCOL=local` (recordings are saved in `./media` instead of S3) and this machine's network addresses in `ALLOWED_HOSTS`.
+
+`start` launches Postgres, Redis, the audio server, the worker and the dashboard, and applies the database migrations. Then:
+
+- open http://localhost:8000 and create an account;
+- the confirmation link is printed in the dashboard logs: `./scripts/attendee-local logs dashboard`.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `attendee-local setup` | Prepare or update the local environment |
+| `attendee-local start` | Start everything (parts that are already running are skipped) |
+| `attendee-local stop` | Stop the worker, the dashboard and the audio server (`--all` also stops Postgres and Redis) |
+| `attendee-local restart` | Stop, then start |
+| `attendee-local status` | Show what is running and the dashboard's addresses |
+| `attendee-local logs [worker\|dashboard]` | Follow the logs of the worker (default) or the dashboard |
+| `attendee-local enable` | Start Attendee automatically at boot (or at login, see below) |
+| `attendee-local disable` | Turn the automatic start off |
+| `attendee-local update-chromedriver` | Download the chromedriver for the installed Chrome. `start` warns when Chrome has been updated and they no longer match. |
+
+### Notes
+
+- **Network access:** the dashboard listens on all interfaces (port 8000), so other computers on your local network can open it at `http://<this machine's IP>:8000`, provided the address is listed in `ALLOWED_HOSTS` in `.env`. It runs Django's development server with `DEBUG=True`, and with `STORAGE_PROTOCOL=local` recordings are served under `/media/` without authentication. Only use it on a network you trust.
+- **Display:** the worker runs without `DISPLAY`/`WAYLAND_DISPLAY`, so each bot gets its own virtual Xvfb display. If the bot's Chrome opens on your desktop, its humanized mouse input does not reach Chrome on Wayland, and bots get stuck while joining.
+- **Automatic start:** `enable` installs the systemd user unit `attendee-autostart.service`, which waits for Docker and then runs `attendee-local start`. It keeps the `ATTENDEE_*` variables that are set when you run it. User units start when you log in; to start at boot without logging in, run `loginctl enable-linger` once. Docker itself must start at boot (`sudo systemctl enable docker.service`). If the automatic start fails, see `journalctl --user -u attendee-autostart`.
+- **Worker processes:** the worker runs 4 processes. Transcription tasks share the queue with the bots, so they need free processes while a bot is in a meeting.
+- **Settings:** these environment variables change the defaults:
+
+  | Variable | Default |
+  |---|---|
+  | `ATTENDEE_RUNTIME` | `~/.local/share/attendee-local` |
+  | `ATTENDEE_PORT` | `8000` |
+  | `ATTENDEE_BIND` | `0.0.0.0` (use `127.0.0.1` to allow this machine only) |
+  | `ATTENDEE_WORKER_CONCURRENCY` | `4` |
+  | `ATTENDEE_PYTHON_VERSION` | `3.12` |
+  | `ATTENDEE_DIR` | the repository containing the script |
+
 
 ## Running in production
 

@@ -1,0 +1,459 @@
+#!/usr/bin/env bash
+# Run Attendee directly on a Linux desktop, without building the Docker image of the app:
+#   - Postgres + Redis        : Docker containers from dev.docker-compose.yaml
+#   - private audio server    : PipeWire + pipewire-pulse + WirePlumber with a virtual "attendee_audio" sink
+#   - Celery worker           : runs the bots (Chrome on a virtual Xvfb display)
+#   - Dashboard               : Django runserver, reachable from the local network
+# Every long-running process is a systemd user unit (attendee-*), so it keeps running after the terminal is closed.
+#
+# Usage: attendee-local setup|start|stop [--all]|restart|status|logs [worker|dashboard]|enable|disable|update-chromedriver
+# See "Running locally without Docker" in README.md.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+REPO="${ATTENDEE_DIR:-$(dirname "$SCRIPT_DIR")}"
+RUNTIME="${ATTENDEE_RUNTIME:-$HOME/.local/share/attendee-local}"
+PYTHON_VERSION="${ATTENDEE_PYTHON_VERSION:-3.12}"
+PORT="${ATTENDEE_PORT:-8000}"
+BIND="${ATTENDEE_BIND:-0.0.0.0}"
+CONCURRENCY="${ATTENDEE_WORKER_CONCURRENCY:-4}"
+
+PYTHON="$RUNTIME/venv/bin/python"
+CHROMEDRIVER="$RUNTIME/chromedriver"
+AUDIO_RUN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/attendee-audio"
+AUDIO_STATE="$RUNTIME/audio/state"
+PULSE_SOCKET="$AUDIO_RUN/pulse/native"
+ALSA_PLUGIN_DIR="$RUNTIME/audio/alsa-lib"
+ALSA_CONFIG="$RUNTIME/audio/alsa.conf"
+
+AUDIO_UNITS=(attendee-audio-core attendee-audio-pulse attendee-audio-policy)
+APP_UNITS=(attendee-worker attendee-dashboard)
+AUTOSTART_UNIT=attendee-autostart.service
+AUTOSTART_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$AUTOSTART_UNIT"
+
+info() { echo "==> $*"; }
+warn() { echo "!!  $*" >&2; }
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+unit_active() { systemctl --user is-active --quiet "$1"; }
+
+container_ip() {
+  docker inspect -f '{{(index .NetworkSettings.Networks "attendee_attendee_network").IPAddress}}' "$1"
+}
+
+# command -> package that provides it (Arch Linux names; other distributions are similar)
+REQUIRED_COMMANDS=(
+  "docker:docker (with the compose plugin: docker-compose)"
+  "pactl:libpulse"
+  "pipewire:pipewire"
+  "pipewire-pulse:pipewire-pulse"
+  "wireplumber:wireplumber"
+  "Xvfb:xorg-server-xvfb"
+  "xauth:xorg-xauth"
+  "ffmpeg:ffmpeg"
+  "google-chrome-stable:google-chrome (AUR)"
+  "curl:curl"
+  "gst-inspect-1.0:gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav"
+)
+SETUP_COMMANDS=(
+  "uv:uv"
+  "gcc:gcc (to build pygobject/pycairo)"
+  "pkg-config:pkgconf (to build pygobject/pycairo)"
+  "gpg:gnupg"
+)
+
+check_commands() {
+  local missing=0 entry cmd pkg
+  for entry in "$@"; do
+    cmd="${entry%%:*}"
+    pkg="${entry#*:}"
+    if ! command -v "$cmd" >/dev/null; then
+      warn "Missing command '$cmd' -> install: $pkg"
+      missing=1
+    fi
+  done
+  return $missing
+}
+
+check_prerequisites() {
+  [[ -d "$REPO" && -f "$REPO/manage.py" ]] || die "Attendee repository not found at $REPO (set ATTENDEE_DIR)"
+  [[ -x "$PYTHON" && -x "$CHROMEDRIVER" && -f "$ALSA_CONFIG" ]] || die "Local runtime not set up in $RUNTIME. Run: attendee-local setup"
+  [[ -f "$REPO/.env" ]] || die "Missing $REPO/.env. Run: attendee-local setup"
+  check_commands "${REQUIRED_COMMANDS[@]}" || die "Install the missing packages and try again"
+}
+
+chrome_major() { google-chrome-stable --version 2>/dev/null | grep -oE '[0-9]+' | head -1; }
+chromedriver_major() { "$CHROMEDRIVER" --version 2>/dev/null | grep -oE '[0-9]+' | head -1; }
+
+lan_ips() {
+  ip -4 -o addr show scope global | awk '$2 !~ /^(docker|br-|veth)/ {split($4, a, "/"); print a[1]}'
+}
+
+check_chromedriver_version() {
+  local chrome_major driver_major
+  chrome_major=$(chrome_major)
+  driver_major=$(chromedriver_major)
+  if [[ -n "$chrome_major" && "$chrome_major" != "$driver_major" ]]; then
+    warn "Chrome is version $chrome_major but chromedriver is $driver_major: bots will fail to start."
+    warn "Run: attendee-local update-chromedriver"
+  fi
+}
+
+wait_for_docker() {
+  # At boot the user's services can start before the Docker daemon, and a user unit cannot depend on a system one
+  info "Waiting for Docker"
+  for _ in $(seq 1 120); do
+    docker info >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  die "Docker is not available (is docker.service enabled?)"
+}
+
+start_databases() {
+  info "Starting Postgres and Redis (Docker)"
+  docker compose -p attendee -f "$REPO/dev.docker-compose.yaml" up -d postgres redis >/dev/null
+  for _ in $(seq 1 60); do
+    docker exec attendee-postgres-1 pg_isready -q -U attendee_development_user && return 0
+    sleep 1
+  done
+  die "Postgres did not become ready"
+}
+
+start_audio() {
+  if unit_active attendee-audio-core && unit_active attendee-audio-pulse && [[ -S "$PULSE_SOCKET" ]]; then
+    info "Audio server already running"
+  else
+    info "Starting private audio server (PipeWire)"
+    for unit in "${AUDIO_UNITS[@]}"; do systemctl --user stop "$unit" 2>/dev/null || true; done
+    mkdir -p "$AUDIO_RUN/core" "$AUDIO_RUN/pulse" "$AUDIO_STATE"
+    systemd-run --user --quiet --unit=attendee-audio-core --collect \
+      --setenv=PIPEWIRE_RUNTIME_DIR="$AUDIO_RUN/core" /usr/sbin/pipewire
+    systemd-run --user --quiet --unit=attendee-audio-pulse --collect \
+      --setenv=PIPEWIRE_RUNTIME_DIR="$AUDIO_RUN/core" --setenv=PULSE_RUNTIME_PATH="$AUDIO_RUN/pulse" /usr/sbin/pipewire-pulse
+    systemd-run --user --quiet --unit=attendee-audio-policy --collect \
+      --setenv=PIPEWIRE_RUNTIME_DIR="$AUDIO_RUN/core" --setenv=XDG_STATE_HOME="$AUDIO_STATE" /usr/sbin/wireplumber --profile=policy
+  fi
+
+  for _ in $(seq 1 50); do
+    PULSE_SERVER="unix:$PULSE_SOCKET" pactl info >/dev/null 2>&1 && break
+    sleep 0.2
+  done
+  PULSE_SERVER="unix:$PULSE_SOCKET" pactl info >/dev/null 2>&1 || die "Audio server did not start (see: journalctl --user -u attendee-audio-pulse)"
+
+  if ! PULSE_SERVER="unix:$PULSE_SOCKET" pactl list short sinks | awk '{print $2}' | grep -qx attendee_audio; then
+    PULSE_SERVER="unix:$PULSE_SOCKET" pactl load-module module-null-sink sink_name=attendee_audio >/dev/null
+  fi
+  # Right after startup WirePlumber may not have published the default-device settings yet ("Not supported"), so retry
+  for _ in $(seq 1 50); do
+    PULSE_SERVER="unix:$PULSE_SOCKET" pactl set-default-sink attendee_audio 2>/dev/null && return 0
+    sleep 0.2
+  done
+  die "Could not make attendee_audio the default audio output (see: journalctl --user -u attendee-audio-policy)"
+}
+
+app_env() {
+  # Common environment for manage.py, the worker and the dashboard
+  local postgres_host redis_host
+  postgres_host=$(container_ip attendee-postgres-1)
+  redis_host=$(container_ip attendee-redis-1)
+  APP_ENV=(
+    DJANGO_SETTINGS_MODULE=attendee.settings.development
+    POSTGRES_HOST="$postgres_host"
+    REDIS_URL="redis://$redis_host:6379/5"
+  )
+}
+
+run_migrations() {
+  info "Applying database migrations"
+  (cd "$REPO" && env "${APP_ENV[@]}" "$PYTHON" manage.py migrate --noinput >/dev/null)
+}
+
+start_worker() {
+  if unit_active attendee-worker; then
+    info "Worker already running"
+    return
+  fi
+  info "Starting Celery worker (concurrency $CONCURRENCY)"
+  local setenv=()
+  for kv in "${APP_ENV[@]}"; do setenv+=(--setenv="$kv"); done
+  # DISPLAY/WAYLAND_DISPLAY must not be set: without them the bot creates its own Xvfb display,
+  # which is required for its mouse/keyboard input to reach Chrome.
+  systemd-run --user --quiet --unit=attendee-worker --collect --property=WorkingDirectory="$REPO" \
+    "${setenv[@]}" \
+    --setenv=LANG=C.UTF-8 --setenv=LC_ALL=C.UTF-8 --setenv=LANGUAGE=en_US:en \
+    --setenv=SE_CHROMEDRIVER="$CHROMEDRIVER" --setenv=ENABLE_CHROME_SANDBOX=true \
+    --setenv=PULSE_SERVER="unix:$PULSE_SOCKET" --setenv=PULSE_SINK=attendee_audio --setenv=PULSE_SOURCE=attendee_audio.monitor \
+    --setenv=ALSA_CONFIG_PATH="$ALSA_CONFIG" --setenv=ALSA_PLUGIN_DIR="$ALSA_PLUGIN_DIR" \
+    --setenv=PYTHONUNBUFFERED=1 \
+    /usr/bin/env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE \
+    "$PYTHON" -m celery -A attendee worker --loglevel=INFO --concurrency="$CONCURRENCY"
+}
+
+start_dashboard() {
+  if unit_active attendee-dashboard; then
+    info "Dashboard already running"
+    return
+  fi
+  info "Starting dashboard on $BIND:$PORT"
+  local setenv=()
+  for kv in "${APP_ENV[@]}"; do setenv+=(--setenv="$kv"); done
+  systemd-run --user --quiet --unit=attendee-dashboard --collect --property=WorkingDirectory="$REPO" \
+    "${setenv[@]}" --setenv=PYTHONUNBUFFERED=1 \
+    "$PYTHON" manage.py runserver "$BIND:$PORT" --noreload
+  for _ in $(seq 1 30); do
+    curl -s -o /dev/null "http://127.0.0.1:$PORT/health/" && return 0
+    sleep 1
+  done
+  warn "Dashboard did not answer yet (see: attendee-local logs dashboard)"
+}
+
+print_urls() {
+  echo
+  echo "Dashboard: http://localhost:$PORT"
+  if [[ "$BIND" == "0.0.0.0" ]]; then
+    local ip
+    for ip in $(lan_ips); do
+      if grep -E '^ALLOWED_HOSTS=' "$REPO/.env" 2>/dev/null | cut -d= -f2- | tr ',' '\n' | grep -qxF "$ip"; then
+        echo "           http://$ip:$PORT"
+      else
+        echo "           http://$ip:$PORT   (add $ip to ALLOWED_HOSTS in .env and restart to use it)"
+      fi
+    done
+  fi
+}
+
+setup_python_env() {
+  if [[ ! -x "$PYTHON" ]]; then
+    info "Creating Python $PYTHON_VERSION environment in $RUNTIME/venv"
+    uv venv --quiet --python "$PYTHON_VERSION" "$RUNTIME/venv"
+  fi
+  info "Installing Python dependencies from requirements.txt (the first time takes a few minutes)"
+  # psycopg2-binary ships its own libpq, so nothing has to be compiled against the system PostgreSQL
+  local requirements="$RUNTIME/requirements.txt"
+  sed -E 's/^psycopg2==/psycopg2-binary==/' "$REPO/requirements.txt" >"$requirements"
+  uv pip install --quiet --python "$PYTHON" -r "$requirements"
+
+  # The Docker image gets PyGObject from the system packages (python3-gi). Here it is built against the system
+  # GLib/gobject-introspection and cairo libraries (Arch: glib2, gobject-introspection, cairo).
+  uv pip install --quiet --python "$PYTHON" "pygobject==3.58.1" "pycairo==1.29.2" ||
+    die "Could not build pygobject/pycairo: install gobject-introspection and cairo (with their development headers) and run setup again"
+
+  "$PYTHON" -c "import gi; gi.require_version('Gst', '1.0'); gi.require_version('GstApp', '1.0'); from gi.repository import Gst, GstApp" 2>/dev/null ||
+    die "GStreamer is not usable from Python: install gstreamer and gst-plugins-base (they provide the Gst and GstApp typelibs)"
+}
+
+find_system_alsa_pulse_plugin_dir() {
+  local dir
+  for dir in /usr/lib/alsa-lib /usr/lib64/alsa-lib /usr/lib/x86_64-linux-gnu/alsa-lib; do
+    if [[ -f "$dir/libasound_module_pcm_pulse.so" && -f "$dir/libasound_module_ctl_pulse.so" ]]; then
+      echo "$dir"
+      return 0
+    fi
+  done
+  return 1
+}
+
+download_alsa_pulse_plugin_from_arch() {
+  # Extracts the ALSA "pulse" plugin from Arch's alsa-plugins package, so it does not need to be installed system-wide.
+  # The package signature is checked against the Arch Linux keyring installed on this machine.
+  local keyring=/usr/share/pacman/keyrings/archlinux.gpg tmp url
+  [[ -f "$keyring" ]] || return 1
+  command -v gpg >/dev/null || return 1
+  tmp=$(mktemp -d)
+  mkdir -m 700 "$tmp/gnupg"
+  url=$(curl -fsSL -o "$tmp/alsa-plugins.pkg" -w '%{url_effective}' https://archlinux.org/packages/extra/x86_64/alsa-plugins/download/) || { rm -rf "$tmp"; return 1; }
+  if ! curl -fsSL -o "$tmp/alsa-plugins.pkg.sig" "$url.sig" ||
+    ! gpg --quiet --homedir "$tmp/gnupg" --import "$keyring" 2>/dev/null ||
+    ! gpg --quiet --homedir "$tmp/gnupg" --verify "$tmp/alsa-plugins.pkg.sig" "$tmp/alsa-plugins.pkg" 2>/dev/null; then
+    warn "Could not verify the signature of $url"
+    rm -rf "$tmp"
+    return 1
+  fi
+  tar --zstd -xf "$tmp/alsa-plugins.pkg" -C "$tmp" usr/lib/alsa-lib/libasound_module_pcm_pulse.so usr/lib/alsa-lib/libasound_module_ctl_pulse.so
+  cp "$tmp"/usr/lib/alsa-lib/libasound_module_{pcm,ctl}_pulse.so "$ALSA_PLUGIN_DIR/"
+  rm -rf "$tmp"
+}
+
+setup_audio() {
+  # ffmpeg records the meeting audio through ALSA, and ALSA reaches the private audio server through its "pulse" plugin
+  mkdir -p "$ALSA_PLUGIN_DIR" "$AUDIO_STATE"
+  if [[ ! -f "$ALSA_PLUGIN_DIR/libasound_module_pcm_pulse.so" ]]; then
+    local system_dir
+    if system_dir=$(find_system_alsa_pulse_plugin_dir); then
+      info "Using the ALSA pulse plugin from $system_dir"
+      cp "$system_dir"/libasound_module_{pcm,ctl}_pulse.so "$ALSA_PLUGIN_DIR/"
+    else
+      info "ALSA pulse plugin not installed: extracting it from Arch's alsa-plugins package"
+      download_alsa_pulse_plugin_from_arch ||
+        die "Could not get the ALSA pulse plugin. Install it (Arch: alsa-plugins, Debian/Ubuntu: libasound2-plugins) and run setup again"
+    fi
+  fi
+  cat >"$ALSA_CONFIG" <<'ALSA'
+</usr/share/alsa/alsa.conf>
+pcm.!default { type pulse }
+ctl.!default { type pulse }
+ALSA
+}
+
+setup_env_file() {
+  if [[ -f "$REPO/.env" ]]; then
+    info ".env already exists, leaving it unchanged"
+    return
+  fi
+  info "Creating .env (new secret keys, recordings stored in ./media, dashboard allowed on this machine's addresses)"
+  local hosts="localhost,127.0.0.1" ip
+  for ip in $(lan_ips); do hosts="$hosts,$ip"; done
+  hosts="$hosts,$(uname -n)"
+  (
+    cd "$REPO" && "$PYTHON" init_env.py
+    echo "STORAGE_PROTOCOL=local"
+    echo "ALLOWED_HOSTS=$hosts"
+  ) >"$REPO/.env"
+  chmod 600 "$REPO/.env"
+}
+
+cmd_setup() {
+  [[ -d "$REPO" && -f "$REPO/manage.py" ]] || die "Attendee repository not found at $REPO (set ATTENDEE_DIR)"
+  info "Checking system packages"
+  check_commands "${REQUIRED_COMMANDS[@]}" "${SETUP_COMMANDS[@]}" || die "Install the missing packages and run setup again"
+  mkdir -p "$RUNTIME"
+  setup_python_env
+  if [[ -x "$CHROMEDRIVER" ]] && [[ "$(chrome_major)" == "$(chromedriver_major)" ]]; then
+    info "chromedriver already matches Chrome $(chrome_major)"
+  else
+    cmd_update_chromedriver
+  fi
+  setup_audio
+  setup_env_file
+  info "Setup complete. Start everything with: attendee-local start"
+}
+
+cmd_start() {
+  check_prerequisites
+  check_chromedriver_version
+  if [[ "${1:-}" == "--wait-docker" ]]; then wait_for_docker; fi
+  start_databases
+  start_audio
+  app_env
+  run_migrations
+  start_worker
+  start_dashboard
+  print_urls
+}
+
+cmd_stop() {
+  info "Stopping worker and dashboard"
+  for unit in "${APP_UNITS[@]}"; do systemctl --user stop "$unit" 2>/dev/null || true; done
+  info "Stopping audio server"
+  for unit in "${AUDIO_UNITS[@]}"; do systemctl --user stop "$unit" 2>/dev/null || true; done
+  if [[ "${1:-}" == "--all" ]]; then
+    info "Stopping Postgres and Redis"
+    docker compose -p attendee -f "$REPO/dev.docker-compose.yaml" stop postgres redis >/dev/null
+  fi
+}
+
+cmd_status() {
+  for unit in "${AUDIO_UNITS[@]}" "${APP_UNITS[@]}"; do
+    printf "%-24s %s\n" "$unit" "$(systemctl --user is-active "$unit" 2>/dev/null || true)"
+  done
+  for c in attendee-postgres-1 attendee-redis-1; do
+    printf "%-24s %s\n" "$c" "$(docker inspect -f '{{.State.Status}}' "$c" 2>/dev/null || echo missing)"
+  done
+  printf "%-24s %s\n" "start at boot" "$(systemctl --user is-enabled "$AUTOSTART_UNIT" 2>/dev/null || true)"
+  if unit_active attendee-dashboard; then print_urls; fi
+}
+
+cmd_enable() {
+  check_prerequisites
+  mkdir -p "$(dirname "$AUTOSTART_FILE")"
+  {
+    cat <<UNIT
+# Written by "attendee-local enable"; remove it with "attendee-local disable"
+[Unit]
+Description=Start Attendee (attendee-local)
+
+[Service]
+Type=oneshot
+ExecStart="$SCRIPT_DIR/attendee-local" start --wait-docker
+TimeoutStartSec=10min
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+UNIT
+    # Keep the settings this command was run with
+    local var
+    for var in ATTENDEE_DIR ATTENDEE_RUNTIME ATTENDEE_PORT ATTENDEE_BIND ATTENDEE_WORKER_CONCURRENCY; do
+      if [[ -n "${!var:-}" ]]; then echo "Environment=\"$var=${!var}\""; fi
+    done
+    cat <<UNIT
+
+[Install]
+WantedBy=default.target
+UNIT
+  } >"$AUTOSTART_FILE"
+  systemctl --user daemon-reload
+  systemctl --user enable --quiet "$AUTOSTART_UNIT"
+  if [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" == "yes" ]]; then
+    info "Attendee will start when the computer boots, even before you log in"
+  else
+    info "Attendee will start when you log in, and stop when you log out"
+    info "To start it at boot without logging in, run: loginctl enable-linger"
+  fi
+  systemctl is-enabled --quiet docker.service 2>/dev/null || systemctl is-enabled --quiet docker.socket 2>/dev/null ||
+    warn "Docker does not start at boot. Run: sudo systemctl enable docker.service"
+}
+
+cmd_disable() {
+  systemctl --user disable --quiet "$AUTOSTART_UNIT" 2>/dev/null || true
+  rm -f "$AUTOSTART_FILE"
+  systemctl --user daemon-reload
+  info "Attendee will no longer start automatically (what is running now is not stopped)"
+}
+
+cmd_logs() {
+  local which="${1:-worker}"
+  case "$which" in
+    worker|dashboard) exec journalctl --user -u "attendee-$which" -f -o cat ;;
+    *) die "Unknown log: $which (use worker or dashboard)" ;;
+  esac
+}
+
+cmd_update_chromedriver() {
+  local chrome_version build url tmp
+  chrome_version=$(google-chrome-stable --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+')
+  build=${chrome_version%.*}
+  info "Chrome $chrome_version: looking for the matching chromedriver (build $build)"
+  url=$(curl -fsSL https://googlechromelabs.github.io/chrome-for-testing/latest-patch-versions-per-build-with-downloads.json |
+    "$PYTHON" -c '
+import json, sys
+build = sys.argv[1]
+data = json.load(sys.stdin)["builds"].get(build)
+if not data:
+    sys.exit("No chromedriver published for build " + build)
+for d in data["downloads"].get("chromedriver", []):
+    if d["platform"] == "linux64":
+        print(d["url"])
+' "$build")
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/chromedriver.zip" "$url"
+  (cd "$tmp" && "$PYTHON" -m zipfile -e chromedriver.zip .)
+  mkdir -p "$RUNTIME"
+  install -m 700 "$tmp/chromedriver-linux64/chromedriver" "$CHROMEDRIVER"
+  rm -rf "$tmp"
+  "$CHROMEDRIVER" --version
+  if unit_active attendee-worker; then info "Restart the worker to use it: attendee-local restart"; fi
+}
+
+case "${1:-}" in
+  setup) cmd_setup ;;
+  start) cmd_start "${2:-}" ;;
+  stop) cmd_stop "${2:-}" ;;
+  restart) cmd_stop; cmd_start ;;
+  status) cmd_status ;;
+  logs) cmd_logs "${2:-worker}" ;;
+  enable) cmd_enable ;;
+  disable) cmd_disable ;;
+  update-chromedriver) cmd_update_chromedriver ;;
+  *)
+    echo "Usage: attendee-local setup|start|stop [--all]|restart|status|logs [worker|dashboard]|enable|disable|update-chromedriver"
+    exit 1
+    ;;
+esac
