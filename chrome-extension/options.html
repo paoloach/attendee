@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Attendee</title>
+    <link rel="icon" href="icons/icon32.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body class="options">
+    <header>
+      <img src="icons/icon48.png" alt="" />
+      <h1 data-i18n="optionsTitle"></h1>
+    </header>
+
+    <form id="form">
+      <label for="serverUrl" data-i18n="serverUrl"></label>
+      <input id="serverUrl" type="url" required placeholder="http://192.168.1.88:8000" spellcheck="false" />
+
+      <label for="apiKey" data-i18n="apiKey"></label>
+      <input id="apiKey" type="password" required autocomplete="off" />
+      <p class="hint" data-i18n="apiKeyHint"></p>
+
+      <label for="botName" data-i18n="botName"></label>
+      <input id="botName" type="text" required />
+
+      <label for="transcription" data-i18n="transcription"></label>
+      <select id="transcription">
+        <option value="openrouter">OpenRouter</option>
+        <option value="default" data-i18n="transcriptionDefault"></option>
+        <option value="none" data-i18n="transcriptionNone"></option>
+      </select>
+
+      <div id="openrouterOptions">
+        <label for="model" data-i18n="model"></label>
+        <input id="model" type="text" list="models" spellcheck="false" />
+        <datalist id="models">
+          <option value="microsoft/mai-transcribe-2.5"></option>
+          <option value="openai/gpt-4o-transcribe"></option>
+          <option value="openai/gpt-4o-mini-transcribe"></option>
+          <option value="openai/whisper-large-v3"></option>
+          <option value="openai/whisper-large-v3-turbo"></option>
+          <option value="google/chirp-3"></option>
+        </datalist>
+
+        <label for="language" data-i18n="language"></label>
+        <select id="language"></select>
+      </div>
+
+      <button class="wide" id="saveButton" data-i18n="save"></button>
+      <p id="result" role="status"></p>
+    </form>
+  </body>
+</html>

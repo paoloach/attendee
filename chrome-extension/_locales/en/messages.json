@@ -1,0 +1,137 @@
+{
+  "extensionName": {
+    "message": "Attendee – meeting bot"
+  },
+  "extensionDescription": {
+    "message": "Send the Attendee bot to the meeting open in your browser."
+  },
+  "dashboard": {
+    "message": "Dashboard"
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "setupNeeded": {
+    "message": "To get started, enter the server address and an API key."
+  },
+  "openSettings": {
+    "message": "Open settings"
+  },
+  "meetingLink": {
+    "message": "Meeting link"
+  },
+  "hintActiveTab": {
+    "message": "Meeting open in this tab."
+  },
+  "hintOtherTab": {
+    "message": "Meeting open in another tab: $1"
+  },
+  "hintRemembered": {
+    "message": "This is the last link opened in the meeting tab. Check that it is the right meeting."
+  },
+  "hintNotFound": {
+    "message": "No meeting found in your tabs. Paste the invitation link here."
+  },
+  "language": {
+    "message": "Transcription language"
+  },
+  "languageAuto": {
+    "message": "Detect automatically"
+  },
+  "launch": {
+    "message": "Launch bot"
+  },
+  "leave": {
+    "message": "Make the bot leave"
+  },
+  "launchAnother": {
+    "message": "Launch another bot"
+  },
+  "state_ready": {
+    "message": "Bot starting…"
+  },
+  "state_joining": {
+    "message": "Bot joining…"
+  },
+  "state_waiting_room": {
+    "message": "Bot waiting to be admitted"
+  },
+  "state_joined_not_recording": {
+    "message": "Bot in the meeting, not recording"
+  },
+  "state_joined_recording": {
+    "message": "Bot recording"
+  },
+  "state_joined_recording_paused": {
+    "message": "Recording paused"
+  },
+  "state_joined_recording_permission_denied": {
+    "message": "Recording permission denied"
+  },
+  "state_joining_breakout_room": {
+    "message": "Bot joining a breakout room…"
+  },
+  "state_leaving_breakout_room": {
+    "message": "Bot leaving the breakout room…"
+  },
+  "state_leaving": {
+    "message": "Bot leaving…"
+  },
+  "state_post_processing": {
+    "message": "Meeting over, processing…"
+  },
+  "state_ended": {
+    "message": "Done: the recording is in the dashboard"
+  },
+  "state_fatal_error": {
+    "message": "The bot stopped with an error: see the dashboard for details"
+  },
+  "optionsTitle": {
+    "message": "Attendee settings"
+  },
+  "serverUrl": {
+    "message": "Server address"
+  },
+  "apiKey": {
+    "message": "API key"
+  },
+  "apiKeyHint": {
+    "message": "Create one in the dashboard, under “API Keys” in the menu."
+  },
+  "botName": {
+    "message": "Bot name in the meeting"
+  },
+  "transcription": {
+    "message": "Transcription"
+  },
+  "transcriptionDefault": {
+    "message": "Default (meeting captions)"
+  },
+  "transcriptionNone": {
+    "message": "No transcription"
+  },
+  "model": {
+    "message": "Model"
+  },
+  "save": {
+    "message": "Save and check the connection"
+  },
+  "saved": {
+    "message": "Saved. The server is reachable and the API key is valid."
+  },
+  "errorUnreachable": {
+    "message": "No answer from $1. Check that Attendee is running and that the address is right."
+  },
+  "errorApiKey": {
+    "message": "Invalid or disabled API key. Check it in the settings."
+  },
+  "errorHttp": {
+    "message": "The server answered with error $1."
+  },
+  "errorNotAttendee": {
+    "message": "$1 answers, but it does not look like an Attendee server."
+  },
+  "errorPermission": {
+    "message": "Without Chrome's permission the extension cannot contact the server."
+  }
+}

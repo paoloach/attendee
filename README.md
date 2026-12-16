@@ -187,6 +187,10 @@ Optionally, link the script into your `PATH` (for example `ln -s "$PWD/scripts/a
   | `ATTENDEE_PYTHON_VERSION` | `3.12` |
   | `ATTENDEE_DIR` | the repository containing the script |
 
+### Chrome extension
+
+[`chrome-extension/`](chrome-extension/README.md) is a Chrome extension that sends the bot to the meeting open in the browser, from any computer that can reach the dashboard.
+
 
 ## Running in production
 

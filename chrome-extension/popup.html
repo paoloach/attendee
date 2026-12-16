@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Attendee</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body class="popup">
+    <header>
+      <img src="icons/icon48.png" alt="" />
+      <h1>Attendee</h1>
+      <button class="link" id="openDashboard" data-i18n="dashboard"></button>
+      <button class="link" id="openOptions" data-i18n="settings"></button>
+    </header>
+
+    <section id="setup" hidden>
+      <p data-i18n="setupNeeded"></p>
+      <button class="wide" id="setupButton" data-i18n="openSettings"></button>
+    </section>
+
+    <form id="launch" hidden>
+      <label for="link" data-i18n="meetingLink"></label>
+      <input id="link" type="url" required autocomplete="off" spellcheck="false" />
+      <p class="hint" id="linkHint"></p>
+      <div id="languageRow">
+        <label for="language" data-i18n="language"></label>
+        <select id="language"></select>
+      </div>
+      <button class="wide" id="launchButton" data-i18n="launch"></button>
+    </form>
+
+    <section id="status" hidden>
+      <div class="bot" role="status">
+        <strong id="botState"></strong>
+        <p class="hint" id="botMeeting"></p>
+      </div>
+      <button class="wide danger" id="leaveButton" data-i18n="leave"></button>
+      <button class="wide" id="againButton" data-i18n="launchAnother"></button>
+    </section>
+
+    <p class="error" id="error" role="alert" hidden></p>
+  </body>
+</html>

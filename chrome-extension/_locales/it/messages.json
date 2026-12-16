@@ -1,0 +1,137 @@
+{
+  "extensionName": {
+    "message": "Attendee – bot per le riunioni"
+  },
+  "extensionDescription": {
+    "message": "Lancia il bot di Attendee nella riunione aperta nel browser."
+  },
+  "dashboard": {
+    "message": "Dashboard"
+  },
+  "settings": {
+    "message": "Impostazioni"
+  },
+  "setupNeeded": {
+    "message": "Per iniziare servono l'indirizzo del server e una API key."
+  },
+  "openSettings": {
+    "message": "Apri le impostazioni"
+  },
+  "meetingLink": {
+    "message": "Link della riunione"
+  },
+  "hintActiveTab": {
+    "message": "Riunione aperta in questa scheda."
+  },
+  "hintOtherTab": {
+    "message": "Riunione aperta in un'altra scheda: $1"
+  },
+  "hintRemembered": {
+    "message": "È l'ultimo link aperto in questa scheda. Controlla che sia la riunione giusta."
+  },
+  "hintNotFound": {
+    "message": "Nessuna riunione trovata nelle schede. Incolla qui il link di invito."
+  },
+  "language": {
+    "message": "Lingua della trascrizione"
+  },
+  "languageAuto": {
+    "message": "Rilevamento automatico"
+  },
+  "launch": {
+    "message": "Lancia il bot"
+  },
+  "leave": {
+    "message": "Fai uscire il bot"
+  },
+  "launchAnother": {
+    "message": "Lancia un altro bot"
+  },
+  "state_ready": {
+    "message": "Bot in partenza…"
+  },
+  "state_joining": {
+    "message": "Il bot sta entrando…"
+  },
+  "state_waiting_room": {
+    "message": "Il bot aspetta di essere ammesso"
+  },
+  "state_joined_not_recording": {
+    "message": "Il bot è nella riunione, non sta registrando"
+  },
+  "state_joined_recording": {
+    "message": "Il bot sta registrando"
+  },
+  "state_joined_recording_paused": {
+    "message": "Registrazione in pausa"
+  },
+  "state_joined_recording_permission_denied": {
+    "message": "Permesso di registrare negato"
+  },
+  "state_joining_breakout_room": {
+    "message": "Il bot entra in una stanza secondaria…"
+  },
+  "state_leaving_breakout_room": {
+    "message": "Il bot esce dalla stanza secondaria…"
+  },
+  "state_leaving": {
+    "message": "Il bot sta uscendo…"
+  },
+  "state_post_processing": {
+    "message": "Riunione finita, elaborazione in corso…"
+  },
+  "state_ended": {
+    "message": "Finito: la registrazione è nella dashboard"
+  },
+  "state_fatal_error": {
+    "message": "Il bot si è fermato per un errore: i dettagli sono nella dashboard"
+  },
+  "optionsTitle": {
+    "message": "Impostazioni di Attendee"
+  },
+  "serverUrl": {
+    "message": "Indirizzo del server"
+  },
+  "apiKey": {
+    "message": "API key"
+  },
+  "apiKeyHint": {
+    "message": "Si crea nella dashboard, alla voce “API Keys” del menu."
+  },
+  "botName": {
+    "message": "Nome del bot nella riunione"
+  },
+  "transcription": {
+    "message": "Trascrizione"
+  },
+  "transcriptionDefault": {
+    "message": "Predefinita (sottotitoli della riunione)"
+  },
+  "transcriptionNone": {
+    "message": "Nessuna trascrizione"
+  },
+  "model": {
+    "message": "Modello"
+  },
+  "save": {
+    "message": "Salva e verifica la connessione"
+  },
+  "saved": {
+    "message": "Salvato. Il server risponde e la API key è valida."
+  },
+  "errorUnreachable": {
+    "message": "Il server $1 non risponde. Controlla che Attendee sia avviato e che l'indirizzo sia giusto."
+  },
+  "errorApiKey": {
+    "message": "API key non valida o disattivata. Controllala nelle impostazioni."
+  },
+  "errorHttp": {
+    "message": "Il server ha risposto con l'errore $1."
+  },
+  "errorNotAttendee": {
+    "message": "$1 risponde, ma non sembra un server Attendee."
+  },
+  "errorPermission": {
+    "message": "Senza il permesso di Chrome l'estensione non può contattare il server."
+  }
+}
